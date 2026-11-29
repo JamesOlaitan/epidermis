@@ -1,2 +1,10 @@
 /target/
 .DS_Store
+/services/var/
+/services/config.local.json
+/wallet/ios/.build/
+/wallet/ios/.swiftpm/
+/wallet/ios/Native/
+/wallet/apple-checks/*.xcodeproj/
+/wallet/apple-checks/__pycache__/
+/wallet/VALIDATION.md

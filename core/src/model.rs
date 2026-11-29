@@ -8,6 +8,15 @@ pub struct Claim {
     pub value: String,
 }
 
+impl Claim {
+    pub fn is_valid(&self) -> bool {
+        !self.kind.is_empty()
+            && !self.value.is_empty()
+            && self.kind.len() <= 128
+            && self.value.len() <= 512
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CredentialBody {
     pub id: [u8; 32],
@@ -29,12 +38,7 @@ impl CredentialBody {
         not_before: u64,
         expires_at: u64,
     ) -> Result<Self, &'static str> {
-        if issuer.is_empty()
-            || subject_id == [0; 32]
-            || claims.is_empty()
-            || not_before >= expires_at
-            || !valid_claims(&claims)
-        {
+        if !valid_credential_fields(&issuer, &subject_id, &claims, not_before, expires_at) {
             return Err("invalid credential body");
         }
         let mut id = [0u8; 32];
@@ -67,12 +71,35 @@ impl CredentialBody {
         e.number(self.expires_at);
         e.finish()
     }
+
+    pub fn is_valid(&self) -> bool {
+        self.id != [0; 32]
+            && valid_credential_fields(
+                &self.issuer,
+                &self.subject_id,
+                &self.claims,
+                self.not_before,
+                self.expires_at,
+            )
+    }
+}
+
+fn valid_credential_fields(
+    issuer: &str,
+    subject_id: &[u8; 32],
+    claims: &[Claim],
+    not_before: u64,
+    expires_at: u64,
+) -> bool {
+    !issuer.is_empty()
+        && *subject_id != [0; 32]
+        && !claims.is_empty()
+        && not_before < expires_at
+        && valid_claims(claims)
 }
 
 fn valid_claims(claims: &[Claim]) -> bool {
-    claims.iter().all(|c| {
-        !c.kind.is_empty() && !c.value.is_empty() && c.kind.len() <= 128 && c.value.len() <= 512
-    }) && claims.windows(2).all(|w| w[0].kind < w[1].kind)
+    claims.iter().all(Claim::is_valid) && claims.windows(2).all(|w| w[0].kind < w[1].kind)
 }
 
 #[derive(Clone, Debug)]
@@ -95,15 +122,7 @@ pub struct Action {
 }
 impl Action {
     pub fn new(kind: String, fields: Vec<(String, String)>) -> Result<Self, &'static str> {
-        if kind.is_empty()
-            || kind.len() > 128
-            || fields.is_empty()
-            || fields.len() > 32
-            || fields
-                .iter()
-                .any(|(k, v)| k.is_empty() || v.is_empty() || k.len() > 128 || v.len() > 1024)
-            || !fields.windows(2).all(|w| w[0].0 < w[1].0)
-        {
+        if !valid_action_fields(&kind, &fields) {
             return Err("invalid action");
         }
         Ok(Self { kind, fields })
@@ -122,8 +141,19 @@ impl Action {
         hash(&self.signing_bytes())
     }
     pub fn is_valid(&self) -> bool {
-        Self::new(self.kind.clone(), self.fields.clone()).is_ok()
+        valid_action_fields(&self.kind, &self.fields)
     }
+}
+
+fn valid_action_fields(kind: &str, fields: &[(String, String)]) -> bool {
+    !kind.is_empty()
+        && kind.len() <= 128
+        && !fields.is_empty()
+        && fields.len() <= 32
+        && fields
+            .iter()
+            .all(|(k, v)| !k.is_empty() && !v.is_empty() && k.len() <= 128 && v.len() <= 1024)
+        && fields.windows(2).all(|w| w[0].0 < w[1].0)
 }
 
 #[derive(Clone, Debug)]
@@ -141,12 +171,7 @@ impl Challenge {
         issued_at: u64,
         expires_at: u64,
     ) -> Result<Self, &'static str> {
-        if audience.is_empty()
-            || audience.len() > 256
-            || !action.is_valid()
-            || issued_at >= expires_at
-            || expires_at - issued_at > 300
-        {
+        if !valid_challenge_fields(&audience, issued_at, expires_at) || !action.is_valid() {
             return Err("invalid challenge");
         }
         let mut nonce = [0u8; 32];
@@ -170,6 +195,18 @@ impl Challenge {
         e.bytes(&self.action_digest);
         e.finish()
     }
+
+    pub fn is_valid(&self) -> bool {
+        self.nonce != [0; 32]
+            && valid_challenge_fields(&self.audience, self.issued_at, self.expires_at)
+    }
+}
+
+fn valid_challenge_fields(audience: &str, issued_at: u64, expires_at: u64) -> bool {
+    !audience.is_empty()
+        && audience.len() <= 256
+        && issued_at < expires_at
+        && expires_at - issued_at <= 300
 }
 
 #[derive(Clone, Debug)]
@@ -199,8 +236,4 @@ pub(crate) fn presentation_bytes(id: &[u8; 32], challenge: &Challenge) -> Vec<u8
     e.bytes(id);
     e.bytes(&challenge.signing_bytes());
     e.finish()
-}
-
-pub(crate) fn claims_valid(claims: &[Claim]) -> bool {
-    !claims.is_empty() && valid_claims(claims)
 }

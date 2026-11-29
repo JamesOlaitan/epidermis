@@ -2,10 +2,12 @@
 use fips205::slh_dsa_sha2_128s as slh;
 use fips205::traits::{SerDes, Signer, Verifier};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 pub const ALGORITHM: &str = "SLH-DSA-SHA2-128s";
 pub const PUBLIC_KEY_LEN: usize = slh::PK_LEN;
 pub const SIGNATURE_LEN: usize = slh::SIG_LEN;
+pub const SECRET_KEY_LEN: usize = slh::SK_LEN;
 const CONTEXT: &[u8] = b"epidermis-v1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -20,6 +22,20 @@ pub struct KeyPair {
 }
 
 impl KeyPair {
+    /// from_secret_bytes restores a key held by an operating-system vault.
+    pub fn from_secret_bytes(bytes: &[u8]) -> Result<Self, &'static str> {
+        let bytes = <&[u8; SECRET_KEY_LEN]>::try_from(bytes).map_err(|_| "invalid secret key")?;
+        let secret = slh::PrivateKey::try_from_bytes(bytes)?;
+        let public = PublicKey(secret.get_public_key().into_bytes().to_vec());
+        Ok(Self { public, secret })
+    }
+
+    /// export_secret_bytes is reserved for the native vault boundary.
+    pub fn export_secret_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let bytes = Zeroizing::new(self.secret.clone().into_bytes());
+        Zeroizing::new(bytes.to_vec())
+    }
+
     pub fn generate() -> Result<Self, &'static str> {
         let (public, secret) = slh::try_keygen()?;
         Ok(Self {

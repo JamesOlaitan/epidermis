@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use crate::crypto::{hash, PublicKey};
-use crate::model::{claims_valid, presentation_bytes, Action, Challenge, Claim, Presentation};
+use crate::model::{presentation_bytes, Action, Challenge, Claim, Credential, Presentation};
 
 /// Registry entries express which claims an issuer may assert.
 #[derive(Clone, Debug)]
@@ -98,7 +98,17 @@ pub struct Policy {
 }
 impl Policy {
     pub fn validate(&self) -> bool {
-        self.min_distinct_approvers > 0 && self.min_distinct_approvers <= 16
+        if self.min_distinct_approvers == 0 || self.min_distinct_approvers > 16 {
+            return false;
+        }
+        // A credential has one value per kind; identical predicates are idempotent.
+        let mut values = HashMap::new();
+        self.required_claims.iter().all(|claim| {
+            claim.is_valid()
+                && values
+                    .insert(&claim.kind, &claim.value)
+                    .is_none_or(|previous| previous == &claim.value)
+        })
     }
 }
 
@@ -133,6 +143,12 @@ pub struct Verifier<'a, R: TrustRegistry, S: ReplayStore> {
     pub audience: &'a str,
 }
 
+struct VerifiedApprover {
+    fingerprint: [u8; 32],
+    issuer: String,
+    subject_id: [u8; 32],
+}
+
 impl<R: TrustRegistry, S: ReplayStore> Verifier<'_, R, S> {
     pub fn verify(
         &self,
@@ -142,18 +158,35 @@ impl<R: TrustRegistry, S: ReplayStore> Verifier<'_, R, S> {
         policy: &Policy,
         now: u64,
     ) -> Result<Verification, VerifyError> {
+        self.validate_request(action, challenge, presentations, policy, now)?;
+        let approver_fingerprints = self.verify_approvals(presentations, challenge, policy, now)?;
+        if !self
+            .replay_store
+            .consume(hash(&challenge.signing_bytes()), now)
+        {
+            return Err(VerifyError::Replay);
+        }
+        Ok(Verification {
+            action_digest: action.digest(),
+            approver_fingerprints,
+        })
+    }
+
+    fn validate_request(
+        &self,
+        action: &Action,
+        challenge: &Challenge,
+        presentations: &[Presentation],
+        policy: &Policy,
+        now: u64,
+    ) -> Result<(), VerifyError> {
         if !policy.validate() {
             return Err(VerifyError::InvalidPolicy);
         }
         if !action.is_valid() {
             return Err(VerifyError::InvalidAction);
         }
-        if challenge.audience.is_empty()
-            || challenge.audience.len() > 256
-            || challenge.issued_at >= challenge.expires_at
-            || challenge.expires_at - challenge.issued_at > 300
-            || challenge.nonce == [0; 32]
-        {
+        if !challenge.is_valid() {
             return Err(VerifyError::InvalidChallenge);
         }
         if challenge.audience != self.audience {
@@ -168,78 +201,98 @@ impl<R: TrustRegistry, S: ReplayStore> Verifier<'_, R, S> {
         if presentations.len() < policy.min_distinct_approvers {
             return Err(VerifyError::InsufficientApprovals);
         }
+        Ok(())
+    }
 
+    fn verify_approvals(
+        &self,
+        presentations: &[Presentation],
+        challenge: &Challenge,
+        policy: &Policy,
+        now: u64,
+    ) -> Result<Vec<[u8; 32]>, VerifyError> {
         let mut seen_keys = HashSet::new();
         let mut seen_people = HashSet::new();
         let mut approvers = Vec::with_capacity(presentations.len());
         for presentation in presentations {
-            let credential = &presentation.credential;
-            let body = &credential.body;
-            if body.id == [0; 32]
-                || body.issuer.is_empty()
-                || body.subject_id == [0; 32]
-                || body.not_before >= body.expires_at
-                || !claims_valid(&body.claims)
-            {
-                return Err(VerifyError::InvalidCredential);
-            }
-            if now < body.not_before || now >= body.expires_at {
-                return Err(VerifyError::CredentialExpired);
-            }
-            let issuer = self
-                .registry
-                .issuer(&body.issuer)
-                .filter(|i| i.active)
-                .ok_or(VerifyError::UntrustedIssuer)?;
-            if body
-                .claims
-                .iter()
-                .any(|c| !issuer.allowed_claim_kinds.contains(&c.kind))
-            {
-                return Err(VerifyError::UnauthorizedClaim);
-            }
-            if !issuer
-                .public_key
-                .verify(&body.signing_bytes(), &credential.signature)
-            {
-                return Err(VerifyError::InvalidCredential);
-            }
-            if self.registry.is_revoked(&body.id) {
-                return Err(VerifyError::RevokedCredential);
-            }
-            if !policy
-                .required_claims
-                .iter()
-                .all(|required| body.claims.contains(required))
-            {
-                return Err(VerifyError::UnauthorizedClaim);
-            }
-            if !body.subject_key.verify(
-                &presentation_bytes(&body.id, challenge),
-                &presentation.signature,
-            ) {
-                return Err(VerifyError::InvalidPresentation);
-            }
-            let fingerprint = body.subject_key.fingerprint();
-            if !seen_keys.insert(fingerprint)
-                || !seen_people.insert((body.issuer.clone(), body.subject_id))
+            let approver = self.verify_presentation(presentation, challenge, policy, now)?;
+            if !seen_keys.insert(approver.fingerprint)
+                || !seen_people.insert((approver.issuer, approver.subject_id))
             {
                 return Err(VerifyError::DuplicateApprover);
             }
-            approvers.push(fingerprint);
+            approvers.push(approver.fingerprint);
         }
-        if seen_people.len() < policy.min_distinct_approvers {
-            return Err(VerifyError::InsufficientApprovals);
+        Ok(approvers)
+    }
+
+    fn verify_presentation(
+        &self,
+        presentation: &Presentation,
+        challenge: &Challenge,
+        policy: &Policy,
+        now: u64,
+    ) -> Result<VerifiedApprover, VerifyError> {
+        let body = &presentation.credential.body;
+        verify_credential(
+            &presentation.credential,
+            &policy.required_claims,
+            self.registry,
+            now,
+        )?;
+        if !body.subject_key.verify(
+            &presentation_bytes(&body.id, challenge),
+            &presentation.signature,
+        ) {
+            return Err(VerifyError::InvalidPresentation);
         }
-        if !self
-            .replay_store
-            .consume(hash(&challenge.signing_bytes()), now)
-        {
-            return Err(VerifyError::Replay);
-        }
-        Ok(Verification {
-            action_digest: action.digest(),
-            approver_fingerprints: approvers,
+        Ok(VerifiedApprover {
+            fingerprint: body.subject_key.fingerprint(),
+            issuer: body.issuer.clone(),
+            subject_id: body.subject_id,
         })
     }
+}
+
+/// verify_credential checks an issuer assertion without authorizing an action.
+pub fn verify_credential(
+    credential: &Credential,
+    required_claims: &[Claim],
+    registry: &impl TrustRegistry,
+    now: u64,
+) -> Result<(), VerifyError> {
+    let body = &credential.body;
+    if !body.is_valid() {
+        return Err(VerifyError::InvalidCredential);
+    }
+    if now < body.not_before || now >= body.expires_at {
+        return Err(VerifyError::CredentialExpired);
+    }
+    let issuer = registry
+        .issuer(&body.issuer)
+        .filter(|i| i.active)
+        .ok_or(VerifyError::UntrustedIssuer)?;
+    if body
+        .claims
+        .iter()
+        .any(|claim| !issuer.allowed_claim_kinds.contains(&claim.kind))
+    {
+        return Err(VerifyError::UnauthorizedClaim);
+    }
+    if !issuer
+        .public_key
+        .verify(&body.signing_bytes(), &credential.signature)
+    {
+        return Err(VerifyError::InvalidCredential);
+    }
+    if registry.is_revoked(&body.id) {
+        return Err(VerifyError::RevokedCredential);
+    }
+    if !required_claims
+        .iter()
+        .all(|required| body.claims.contains(required))
+    {
+        return Err(VerifyError::UnauthorizedClaim);
+    }
+    Ok(())
 }

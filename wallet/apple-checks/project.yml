@@ -1,0 +1,43 @@
+name: WalletAppleChecks
+options:
+  bundleIdPrefix: com.epidermis.development
+  deploymentTarget:
+    iOS: '17.0'
+packages:
+  EpidermisWallet:
+    path: ../ios
+settings:
+  base:
+    SWIFT_VERSION: '6.0'
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_TESTABILITY: YES
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: '1,2'
+targets:
+  WalletChecks:
+    type: application
+    platform: iOS
+    sources: [Host]
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Host/TestHost.entitlements
+        INFOPLIST_KEY_NSFaceIDUsageDescription: Authenticate access to disposable Epidermis test keys.
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    dependencies:
+      - package: EpidermisWallet
+      - package: EpidermisWallet
+        product: EpidermisWalletUI
+  WalletChecksUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: WalletChecks
+schemes:
+  WalletAppleChecks:
+    build:
+      targets:
+        WalletChecks: all
+    test:
+      targets: [WalletChecksUITests]
+      gatherCoverageData: false

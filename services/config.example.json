@@ -1,0 +1,20 @@
+{
+  "audience": "bank.example",
+  "policies": [
+    {
+      "id": "treasury-transfer",
+      "action_kind": "bank.transfer",
+      "ttl_seconds": 180,
+      "approval": {
+        "required_claims": [{"kind": "role", "value": "treasury_approver"}],
+        "min_distinct_approvers": 2
+      }
+    }
+  ],
+  "registry": {
+    "revision": 0,
+    "valid_until": 0,
+    "issuers": [],
+    "revoked": []
+  }
+}

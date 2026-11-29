@@ -1,36 +1,30 @@
-# `epidermis-core`
+# Core authorization
 
-This crate contains the local protocol objects and verification rules for issuer-backed credentials and exact-action authorization. It's the library used by the issuer, wallet, and verifier layers (it doesn't run a service or own persistent application state).
+Core checks **whether the approvals satisfy the rules for this exact action**. For a bank transfer, that means checking the amount and accounts, who approved, and whether the request is still usable. The calling service supplies the action, the approval rules, and the issuer records. Core returns the action's digest and the approved key fingerprints, or a reason to deny.
 
-## Responsibilities and boundaries
+## How approvals hold up
 
-| Module | Owns | Called by |
-| --- | --- | --- |
-| `crypto.rs` | SLH-DSA-SHA2-128s keys and signatures, SHA-256 hashes, and the length-prefixed signing encoder | Issuer and wallet key adapters. The model and verifier |
-| `model.rs` | Claims, credentials, actions, challenges, presentations, and their signed byte representations | Issuer, wallet, and verifier services |
-| `verify.rs` | Issuer claim permissions, credential and presentation checks, approval policy, revocation lookup, and one-time challenge consumption | Verifier service |
+1. **Tie each approval to the transfer.** The service creates a short-lived challenge containing a random ID, the intended service (the *audience*), and a digest of the action. A digest is a fingerprint computed from the action's kind and fields. Each holder signs the challenge together with their credential ID. Change the transfer amount and the verifier computes a different digest. Use those approvals at a different service and the audience check fails. [Action, challenge, and presentation](src/model.rs#L117)
+2. **Check who can approve.** A credential is an issuer's signed statement that a public key belongs to someone with certain claims, such as a treasury role. Core checks the issuer's authority to make those claims, the credential's signature, expiration and revocation status, and whether it carries every claim the policy requires. It then uses the public key in that credential to verify the holder's approval signature. [Credential and holder checks](src/verify.rs#L229)
+3. **Count distinct approvers and use the challenge once.** A person can have two keys, so Core tracks both key fingerprints and issuer-scoped subject IDs in sets. A repeated key or a repeated subject from the same issuer rejects the submission. After every check passes, Core asks its replay store to mark the issued challenge used in one atomic operation. A bad proof leaves the challenge available for a corrected submission. [Verification and replay check](src/verify.rs#L153) · [Duplicate check](src/verify.rs#L207)
 
-The issuer service is responsible for enrollment, mapping one person to an issuer-scoped `subject_id`, protecting issuer signing keys, and publishing trust and revocation data. A wallet protects holder keys, displays the exact `Action` fields, and obtains user approval before calling `Presentation::sign`. A verifier service selects the action schema and `Policy`, issues and registers challenges, supplies trusted issuer and revocation data, and persists verification/audit outcomes. This crate checks the signed data it receives (it can't establish that enrollment or the wallet display was trustworthy).
+The subject ID is stable within an issuer. Each issuer is responsible for assigning one ID per person. Counting the same person across issuers or making credentials unlinkable across services would require a different identity design.
 
-The `InMemoryTrustRegistry` and `InMemoryReplayStore` are development implementations. Production implementations of `TrustRegistry` and `ReplayStore` must use authenticated, current trust data and shared, atomic challenge state. The replay store must recognize only challenges issued by the relying party and consume each successfully verified challenge once. The current `TrustRegistry::is_revoked` returns only a boolean, so the interface must be extended to represent unavailable or stale status before production use.
+## Design and change rules
 
-## Integration contract
+- **Facade and adapters.** `Verifier::verify` is the single entry point for the full decision. It runs the checks in order and gets issuer data and one-time challenge state through `TrustRegistry` and `ReplayStore`. That lets tests use in-memory state and lets the service enforce freshness and durable consumption at its own boundary. A shared replay store must recognize only registered challenges and consume them atomically. A live trust adapter needs a way to report unavailable or stale status. The current revocation lookup returns a boolean. [Interfaces](src/verify.rs#L15) · [Service state contract](../services/README.md#storage-and-trust)
+- **Treat signed bytes as a versioned format.** The same action must produce the same bytes wherever it is verified. Action field names and credential claim kinds are sorted and unique. The encoder uses type-specific labels and length prefixes so adjacent values have unambiguous boundaries. Changing the encoding, field order, labels, or signature algorithm can break existing signatures. Use a new protocol version, test vectors, and a migration plan. [Encoder](src/crypto.rs#L82)
+- **Keep business rules with the caller.** The application chooses the action schema and includes every field that could change someone's decision. The issuer handles enrollment and protects its signing key. The wallet shows the signed fields and protects the holder key. Use `verify_credential` for credential import and review, and `Verifier::verify` for the full authorization decision. Shared JSON and lowercase hex conversion live in `epidermis-wire`, which both the service bridge and native wallet use. [Credential check](src/verify.rs#L258) · [Wire crate](wire/src/lib.rs)
 
-1. Construct `CredentialBody` with sorted, unique claim kinds and an issuer-scoped `subject_id`. sign it with `Credential::issue`.
-2. Construct an `Action` with sorted, unique field names. Include every value whose change would alter the user's decision. The wallet must display these same values.
-3. Construct a short-lived `Challenge` for the relying party's audience and action. Register its exact bytes before sending it to the wallet.
-4. The holder signs a `Presentation` with the private key named in the credential.
-5. Call `Verifier::verify` with the expected audience, action, challenge, presentations, policy, current time, trust registry, and replay store. Treat any `VerifyError` as a denied authorization.
+## Where to look next
 
-`Verifier::verify` is the crate's facade. `TrustRegistry` and `ReplayStore` are adapter points for the hosting service. The verifier composes a fixed sequence of checks: structural validity, challenge binding and time, issuer authority, credential signature and revocation, policy claims, holder signature, distinct approvers, then atomic challenge consumption. Keep this order so invalid requests do not consume valid challenges. The current code does not implement a configurable strategy or chain of responsibility. They'll be added when multiple verification methods require them.
+- **What if the amount changes, a second key belongs to the same subject, or someone resends the approvals?** One test walks through all three. [Exact-action test](tests/authorization.rs#L44)
+- **Why reject an issuer with a valid signature?** The issuer's permitted claim kinds and the credential's revocation status are separate checks. [Issuer authority and revocation test](tests/authorization.rs#L114)
+- **Can a policy require two different values for one claim?** A credential has one value per kind, so policy validation rejects conflicting values. Identical requirements can repeat in any order. [Policy test](tests/policy.rs)
 
-## Rules for changes
+After a protocol or verification change, run these from the repository root.
 
-- Treat `signing_bytes()` as a protocol format. Changing field order, encoding, domain strings, or signature algorithm invalidates existing signatures. Make such changes under a new protocol version with test vectors and a migration plan.
-- Keep claim authorization separate from signature validity: a valid issuer signature is insufficient when the issuer is not trusted to assert that claim kind.
-- Preserve distinctness checks for both holder keys and `(issuer, subject_id)`. The issuer must deduplicate its own people; distinct references from different issuers do not prove distinct humans.
-- Keep policy and action schema decisions outside this crate. So, bank, video-call, or social-network-specific verification don't belong here.
-- The current credential exposes a stable issuer-scoped subject reference. It does not provide L1 unique-human proofs or cross-service unlinkability.
-- This crate does not own enrollment, passkeys, device attestation, recovery, a trusted display, network transport, durable storage, or audit retention.
-
-Run `cargo test --locked` and `cargo clippy --all-targets -- -D warnings` from the repository root after changing protocol or verification behavior. `tests/authorization.rs` covers action tampering, approval thresholds, duplicate approvers, replay, revocation, audience binding, and credential tampering.
+```sh
+cargo test --locked --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```

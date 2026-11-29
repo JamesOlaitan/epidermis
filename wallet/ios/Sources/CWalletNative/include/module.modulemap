@@ -1,0 +1,4 @@
+module CWalletNative {
+    header "epidermis_wallet.h"
+    export *
+}

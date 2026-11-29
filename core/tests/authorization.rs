@@ -1,6 +1,7 @@
 use epidermis_core::{
     Action, Challenge, Claim, Credential, CredentialBody, InMemoryReplayStore,
-    InMemoryTrustRegistry, KeyPair, Policy, Presentation, Verifier, VerifyError,
+    InMemoryTrustRegistry, KeyPair, Policy, Presentation, PublicKey, Signature, Verifier,
+    VerifyError,
 };
 
 fn payment() -> Action {
@@ -114,7 +115,7 @@ fn revoked_and_unauthorized_credentials_fail_closed() {
     let issuer = KeyPair::generate().unwrap();
     let holder = KeyPair::generate().unwrap();
     let mut registry = InMemoryTrustRegistry::default();
-    registry.add_issuer("employer".into(), issuer.public_key(), ["role".into()]);
+    registry.add_issuer("employer".into(), issuer.public_key(), []);
     let replay = InMemoryReplayStore::default();
     let action = payment();
     let challenge = Challenge::new("bank.example".into(), &action, 200, 260).unwrap();
@@ -125,6 +126,24 @@ fn revoked_and_unauthorized_credentials_fail_closed() {
         required_claims: vec![role()],
         min_distinct_approvers: 1,
     };
+    let verifier = Verifier {
+        registry: &registry,
+        replay_store: &replay,
+        audience: "bank.example",
+    };
+    assert_eq!(
+        verifier
+            .verify(
+                &action,
+                &challenge,
+                std::slice::from_ref(&presentation),
+                &policy,
+                220,
+            )
+            .unwrap_err(),
+        VerifyError::UnauthorizedClaim
+    );
+    registry.add_issuer("employer".into(), issuer.public_key(), ["role".into()]);
     registry.revoke(cred.body.id);
     let verifier = Verifier {
         registry: &registry,
@@ -136,6 +155,65 @@ fn revoked_and_unauthorized_credentials_fail_closed() {
             .verify(&action, &challenge, &[presentation], &policy, 220)
             .unwrap_err(),
         VerifyError::RevokedCredential
+    );
+}
+
+#[test]
+fn mutated_protocol_objects_fail_structural_checks() {
+    let action = payment();
+    let challenge = Challenge::new("bank.example".into(), &action, 200, 260).unwrap();
+    let registry = InMemoryTrustRegistry::default();
+    let replay = InMemoryReplayStore::default();
+    let verifier = Verifier {
+        registry: &registry,
+        replay_store: &replay,
+        audience: "bank.example",
+    };
+    let policy = Policy {
+        required_claims: vec![role()],
+        min_distinct_approvers: 1,
+    };
+
+    let mut invalid_action = action.clone();
+    invalid_action.fields.swap(0, 1);
+    assert_eq!(
+        verifier
+            .verify(&invalid_action, &challenge, &[], &policy, 220)
+            .unwrap_err(),
+        VerifyError::InvalidAction
+    );
+
+    let mut invalid_challenge = challenge.clone();
+    invalid_challenge.expires_at = invalid_challenge.issued_at;
+    assert_eq!(
+        verifier
+            .verify(&action, &invalid_challenge, &[], &policy, 220)
+            .unwrap_err(),
+        VerifyError::InvalidChallenge
+    );
+
+    let mut body = CredentialBody::new(
+        "employer".into(),
+        [1; 32],
+        PublicKey(vec![]),
+        vec![role()],
+        100,
+        1000,
+    )
+    .unwrap();
+    body.subject_id = [0; 32];
+    let presentation = Presentation {
+        credential: Credential {
+            body,
+            signature: Signature(vec![]),
+        },
+        signature: Signature(vec![]),
+    };
+    assert_eq!(
+        verifier
+            .verify(&action, &challenge, &[presentation], &policy, 220)
+            .unwrap_err(),
+        VerifyError::InvalidCredential
     );
 }
 
