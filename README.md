@@ -2,9 +2,9 @@
 
 On a Zoom call, Bob asks Alice to send version 3 of a report. Version 4 still has internal comments. How can they check which version they both approved?
 
-[![Watch Who Said Yes? A 40-second walkthrough of two people approving the same request in Epidermis.](film/media/who-said-yes.jpg)](film/media/who-said-yes.mp4)
+https://github.com/user-attachments/assets/5f53f972-dc94-4bd9-8c0b-68a36428a326
 
-**[Watch Who Said Yes?](film/media/who-said-yes.mp4)** · 40 seconds · [English captions](film/media/who-said-yes.srt) · [Run the Zoom pilot](sdk/examples/zoom/README.md)
+**Who Said Yes?** · 40 seconds · [Download MP4](https://raw.githubusercontent.com/JamesOlaitan/epidermis/main/film/media/who-said-yes.mp4) · [English captions](film/media/who-said-yes.srt) · [Run the Zoom pilot](sdk/examples/zoom/README.md)
 
 ## What the receipt proves
 
