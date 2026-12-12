@@ -1,0 +1,52 @@
+1
+00:00:01,050 --> 00:00:02,729
+Bob: Send version three.
+
+2
+00:00:02,930 --> 00:00:06,293
+On a Zoom call, a “yes” can
+be easy to misunderstand.
+
+3
+00:00:06,420 --> 00:00:10,497
+With Epidermis, Alice asks Bob
+to confirm the exact request.
+
+4
+00:00:10,810 --> 00:00:12,523
+Each gets a private link.
+
+5
+00:00:13,180 --> 00:00:16,309
+Both check the action and
+the meeting on their phones.
+
+6
+00:00:17,020 --> 00:00:19,459
+Face ID unlocks each signing key.
+
+7
+00:00:20,090 --> 00:00:21,635
+Bob signs first.
+
+8
+00:00:22,240 --> 00:00:23,385
+Then Alice.
+
+9
+00:00:24,050 --> 00:00:27,820
+Epidermis verifies both
+signatures and issues a receipt.
+
+10
+00:00:28,410 --> 00:00:30,230
+They approved version three.
+
+11
+00:00:31,010 --> 00:00:34,043
+Change one digit and both have to sign again.
+
+12
+00:00:35,540 --> 00:00:37,736
+Epidermis. Who said yes?
+
