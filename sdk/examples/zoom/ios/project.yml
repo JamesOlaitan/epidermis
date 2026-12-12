@@ -1,0 +1,38 @@
+name: EpidermisZoomPilot
+options:
+  bundleIdPrefix: com.epidermis.development
+  deploymentTarget:
+    iOS: '17.0'
+packages:
+  EpidermisSDK:
+    path: ../../../ios/EpidermisSDK
+  EpidermisWallet:
+    path: ../../../../wallet/ios
+targets:
+  ZoomPilot:
+    type: application
+    platform: iOS
+    sources:
+      - path: Host
+        excludes: [Info.plist]
+    settings:
+      base:
+        SWIFT_VERSION: '6.0'
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Host/ZoomPilot.entitlements
+        TARGETED_DEVICE_FAMILY: '1,2'
+    info:
+      path: Host/Info.plist
+      properties:
+        CFBundleDisplayName: Epidermis Pilot
+        UILaunchScreen: {}
+        NSFaceIDUsageDescription: Confirm your approval with Face ID.
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLName: com.epidermis.development.ZoomPilot.approval
+            CFBundleURLSchemes: [epidermis-approval]
+    dependencies:
+      - package: EpidermisSDK
+      - package: EpidermisWallet
+      - package: EpidermisWallet
+        product: EpidermisWalletUI

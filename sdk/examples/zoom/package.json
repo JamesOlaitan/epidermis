@@ -1,0 +1,13 @@
+{
+  "name": "epidermis-zoom-pilot",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test pilot.test.mjs"
+  },
+  "dependencies": {
+    "@zoom/appssdk": "0.16.43"
+  }
+}

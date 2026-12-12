@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; font: 1rem/1.45 system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 36rem; margin-inline: auto; padding: 1.25rem; }
+form, label { display: grid; gap: .5rem; }
+form { gap: 1rem; }
+input, textarea, button { padding: .55rem; font: inherit; min-width: 0; }
+section, button { margin-block-start: .75rem; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
